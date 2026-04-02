@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VideoStream Hub - Xem Video</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+  <!-- Firebase SDK -->
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      font-family: 'Inter', sans-serif;
+      background: #0a0a0a;
+      overflow-x: hidden;
+    }
+    /* Fullscreen video container */
+    .video-fullscreen {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100vh;
+      background: #000;
+      z-index: 10;
+    }
+    .video-fullscreen iframe,
+    .video-fullscreen video {
+      width: 100%;
+      height: 100%;
+      border: none;
+      object-fit: contain;
+    }
+    /* Info bar overlay */
+    .video-info {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: linear-gradient(to top, rgba(0,0,0,0.9), transparent);
+      color: white;
+      padding: 30px 20px 20px 20px;
+      z-index: 20;
+      pointer-events: none;
+    }
+    .video-info h1 {
+      font-size: 1.5rem;
+      font-weight: bold;
+      margin-bottom: 8px;
+      text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+    }
+    .video-info p {
+      font-size: 0.9rem;
+      opacity: 0.8;
+      margin-bottom: 10px;
+    }
+    .video-info a {
+      color: #60a5fa;
+      text-decoration: underline;
+      pointer-events: auto;
+    }
+    /* Loading spinner */
+    .loading {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      color: white;
+      font-size: 1.2rem;
+      z-index: 30;
+      text-align: center;
+    }
+    .loading i {
+      font-size: 2rem;
+      margin-bottom: 10px;
+      display: block;
+    }
+    /* No video message */
+    .no-video {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      color: white;
+      text-align: center;
+      z-index: 30;
+    }
+    .no-video i {
+      font-size: 4rem;
+      margin-bottom: 20px;
+      opacity: 0.5;
+    }
+    /* Admin link */
+    .admin-link {
+      position: fixed;
+      bottom: 15px;
+      right: 15px;
+      z-index: 30;
+      background: rgba(0,0,0,0.5);
+      backdrop-filter: blur(5px);
+      padding: 8px 15px;
+      border-radius: 20px;
+      font-size: 0.75rem;
+      color: #aaa;
+      text-decoration: none;
+      pointer-events: auto;
+    }
+    .admin-link:hover {
+      color: white;
+      background: rgba(0,0,0,0.7);
+    }
+  </style>
+</head>
+<body>
+
+<div id="loading" class="loading">
+  <i class="fas fa-spinner fa-spin"></i>
+  <p>Đang tải video...</p>
+</div>
+
+<div id="noVideo" class="no-video hidden">
+  <i class="fas fa-video-slash"></i>
+  <h2>Chưa có video nào</h2>
+  <p class="mt-2 text-gray-400">Quản trị viên đang cập nhật</p>
+</div>
+
+<div id="videoContainer" class="video-fullscreen hidden">
+  <div id="videoPlayer"></div>
+</div>
+
+<div id="videoInfo" class="video-info hidden">
+  <h1 id="videoTitle"></h1>
+  <p id="videoDesc"></p>
+  <a id="videoLink" href="#" target="_blank"><i class="fas fa-external-link-alt"></i> Mở link gốc</a>
+</div>
+
+<a href="admin.html" class="admin-link" target="_blank"><i class="fas fa-cog"></i> Admin</a>
+
+<script>
+// ========== CẤU HÌNH FIREBASE ==========
+const firebaseConfig = {
+  apiKey: "AIzaSyDk2S5bXszP8jIQbbzmJV3_xOcOuMXoFWI",
+  authDomain: "khoinghiepclc-318c0.firebaseapp.com",
+  projectId: "khoinghiepclc-318c0",
+  storageBucket: "khoinghiepclc-318c0.firebasestorage.app",
+  messagingSenderId: "558240241450",
+  appId: "1:558240241450:web:503b5d98489232ce8c3053",
+  measurementId: "G-TK8FCW3JF9"
+};
+
+// Khởi tạo Firebase
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+
+// ========== XỬ LÝ LINK VIDEO ==========
+function getEmbedCode(url) {
+  if (!url) return null;
+  
+  // Google Drive
+  const driveMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (driveMatch) {
+    const fileId = driveMatch[1];
+    return {
+      html: `<iframe src="https://drive.google.com/file/d/${fileId}/preview" frameborder="0" allowfullscreen></iframe>`,
+      platform: "Google Drive"
+    };
+  }
+  
+  // Facebook
+  if (url.includes('facebook.com') || url.includes('fb.watch')) {
+    return {
+      html: `<iframe src="https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url)}&show_text=0&width=100%" frameborder="0" allowfullscreen></iframe>`,
+      platform: "Facebook"
+    };
+  }
+  
+  // Video trực tiếp
+  if (url.match(/\.(mp4|mov|webm|mkv)(\?.*)?$/i)) {
+    return {
+      html: `<video controls autoplay><source src="${url}" type="video/mp4"></video>`,
+      platform: "Video trực tiếp"
+    };
+  }
+  
+  // YouTube
+  const ytMatch = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]+)/);
+  if (ytMatch) {
+    return {
+      html: `<iframe src="https://www.youtube.com/embed/${ytMatch[1]}?autoplay=1" frameborder="0" allowfullscreen></iframe>`,
+      platform: "YouTube"
+    };
+  }
+  
+  return null;
+}
+
+// ========== LẤY VIDEO MỚI NHẤT ==========
+async function loadLatestVideo() {
+  const loading = document.getElementById("loading");
+  const noVideo = document.getElementById("noVideo");
+  const videoContainer = document.getElementById("videoContainer");
+  const videoInfo = document.getElementById("videoInfo");
+  
+  try {
+    // Lấy video mới nhất (sắp xếp theo thời gian giảm dần)
+    const snapshot = await db.collection("videos")
+      .orderBy("createdAt", "desc")
+      .limit(1)
+      .get();
+    
+    loading.classList.add("hidden");
+    
+    if (snapshot.empty) {
+      noVideo.classList.remove("hidden");
+      return;
+    }
+    
+    const video = snapshot.docs[0].data();
+    const videoId = snapshot.docs[0].id;
+    const embed = getEmbedCode(video.originalUrl);
+    
+    if (embed && embed.html) {
+      // Hiển thị video
+      const player = document.getElementById("videoPlayer");
+      player.innerHTML = embed.html;
+      
+      // Hiển thị thông tin
+      document.getElementById("videoTitle").innerText = video.title || "Video";
+      document.getElementById("videoDesc").innerText = video.description || "Không có mô tả";
+      document.getElementById("videoLink").href = video.originalUrl;
+      
+      videoContainer.classList.remove("hidden");
+      videoInfo.classList.remove("hidden");
+      
+      // Tự động phát cho video HTML5
+      setTimeout(() => {
+        const videoElement = player.querySelector("video");
+        if (videoElement) {
+          videoElement.play().catch(e => console.log("Auto-play bị chặn:", e));
+        }
+      }, 500);
+    } else {
+      // Nếu không embed được, chuyển hướng sang link gốc
+      window.location.href = video.originalUrl;
+    }
+    
+  } catch (error) {
+    console.error("Lỗi:", error);
+    loading.classList.add("hidden");
+    noVideo.classList.remove("hidden");
+    document.querySelector("#noVideo p").innerHTML = "Lỗi kết nối!<br><span class='text-xs'>" + error.message + "</span>";
+  }
+}
+
+// ========== KHỞI TẠO ==========
+window.addEventListener("DOMContentLoaded", () => {
+  loadLatestVideo();
+});
+</script>
+</body>
+</html>
